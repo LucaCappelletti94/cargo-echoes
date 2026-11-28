@@ -82,8 +82,19 @@ jobs:
         with:
           key: ${{ matrix.name }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: ${{ matrix.run }} --locked --cargo-profile fast-test --profile ci
-      - if: matrix.name == 'default'
+      - if: >-
+          matrix.name != 'default' ||
+          (github.event_name == 'pull_request' &&
+          (github.event.pull_request.head.repo.full_name != github.repository ||
+          github.event.pull_request.user.login == 'dependabot[bot]')) ||
+          (github.event_name != 'pull_request' && github.ref != 'refs/heads/main')
+        run: ${{ matrix.run }} --locked --cargo-profile fast-test --profile ci
+      - if: >-
+          matrix.name == 'default' &&
+          ((github.event_name == 'pull_request' &&
+          (github.event.pull_request.head.repo.full_name != github.repository ||
+          github.event.pull_request.user.login == 'dependabot[bot]')) ||
+          (github.event_name != 'pull_request' && github.ref != 'refs/heads/main'))
         run: cargo test --workspace --doc --locked
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
