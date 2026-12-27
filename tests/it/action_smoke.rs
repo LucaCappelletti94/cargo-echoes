@@ -3212,3 +3212,114 @@ fn s69_annotation_names_the_group_first_copy_outside_only_new() {
         "the copy's annotation points at the group's first copy, not at itself: {note}"
     );
 }
+
+/// The start lines the only-new review comments on, for one head and one base report
+/// of `src/parser.rs`.
+fn added_lines(name: &str, head: Value, base: Value) -> Vec<String> {
+    let mut world = World::pull_request(name)
+        .inputs(&[
+            ("context-select", "crate:app"),
+            ("context-dependency-depth", "2"),
+        ])
+        .git()
+        .json(head)
+        .base_json(base)
+        .changed(&["src/parser.rs"]);
+    assert_eq!(world.run(), 0, "the review run exits 0");
+    world
+        .runner()
+        .comment_posts()
+        .iter()
+        .filter_map(|post| post.pointer("/params/start_line")?.as_str())
+        .map(ToString::to_string)
+        .collect()
+}
+
+/// A report of one context group with a copy at each line and item.
+fn context_copies(copies: &[(i64, &str)]) -> Value {
+    let sites: Vec<Value> = copies
+        .iter()
+        .map(|&(line, item)| site("src/parser.rs", line, line + 3, item))
+        .collect();
+    report(&[], &[ctx_group("c1", "C1", &sites)], None, 6, 3)
+}
+
+#[test]
+fn s73_changed_impl_generics_leave_base_copies_old() {
+    let added = added_lines(
+        "s73",
+        context_copies(&[
+            (7, "app::Manager < A , S >::redelivered"),
+            (16, "app::Manager < A , S >::new_write"),
+        ]),
+        context_copies(&[
+            (7, "app::Manager < A , Key , S >::redelivered"),
+            (16, "app::Manager < A , Key , S >::new_write"),
+        ]),
+    );
+    assert_eq!(added, Vec::<String>::new(), "the base held both copies");
+}
+
+#[test]
+fn s74_a_copy_beside_renamed_items_counts_as_added() {
+    let added = added_lines(
+        "s74",
+        context_copies(&[
+            (7, "app::Manager < A >::redelivered"),
+            (16, "app::Manager < A >::new_write"),
+            (30, "app::Manager < A >::third"),
+        ]),
+        context_copies(&[
+            (7, "app::Manager < A , Key >::redelivered"),
+            (16, "app::Manager < A , Key >::new_write"),
+        ]),
+    );
+    assert_eq!(added, ["30"], "the file holds one copy more than the base");
+}
+
+#[test]
+fn s75_an_unchanged_item_is_matched_before_a_renamed_one() {
+    let added = added_lines(
+        "s75",
+        context_copies(&[(3, "app::added"), (12, "app::kept")]),
+        context_copies(&[(3, "app::kept")]),
+    );
+    assert_eq!(
+        added,
+        ["3"],
+        "the copy in the item the base lacks is the added one"
+    );
+}
+
+#[test]
+fn s76_a_second_reuse_site_in_a_file_counts_as_added() {
+    let candidates = [Cand::new("direct", "1.2.3", 1, "direct::helper", "reuse-api").build()];
+    let old = site("src/parser.rs", 3, 6, "app::kept");
+    let new = site("src/parser.rs", 12, 15, "app::added");
+    // A base scan lists a reuse site among the context sites too.
+    let head = report(
+        &[],
+        &[],
+        Some(&reuse(
+            &[
+                reuse_group("C1", &old, &candidates),
+                reuse_group("C1", &new, &candidates),
+            ],
+            None,
+        )),
+        6,
+        3,
+    );
+    let base = report(
+        &[],
+        &[ctx_group("c1", "C1", std::slice::from_ref(&old))],
+        Some(&reuse(&[reuse_group("C1", &old, &candidates)], None)),
+        6,
+        3,
+    );
+    assert_eq!(
+        added_lines("s76", head, base),
+        ["12"],
+        "one base site covers one head site, whichever lists hold it"
+    );
+}

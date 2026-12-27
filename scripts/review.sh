@@ -194,48 +194,45 @@ else
   changed_json='[]'
 fi
 
-# Base site identity, a site exists on the base when the same hash, item and
-# path were already there, and the first base copy is the kept original.
+# The base sites, and the first base copy of each group, the kept original.
 if [ "$onlynew" = "1" ]; then
   base_json="$(ejq 'include "echoes";
-    { keys: [report_sites | .h as $h | .s | site_key($h)],
+    { places: places,
       keep: (first_sites(.groups) | map_values(loc)),
       keep_ctx: (first_sites(.context_groups // []) | map_values(loc)),
       keep_end: (first_sites(.groups) | map_values(.end // null)),
       keep_item: (first_sites(.groups) | map_values(.item)) }' "$base_report")"
 else
-  base_json='{"keys": [], "keep": {}, "keep_ctx": {}, "keep_end": {}, "keep_item": {}}'
+  base_json='{"places": [], "keep": {}, "keep_ctx": {}, "keep_end": {}, "keep_item": {}}'
 fi
 
 # Sites to comment on, one JSON row per site of every kind. In only-new mode a site
-# must be introduced by this pull request, which holds more head copies of its hash,
-# item and path, up to and including this one, than the base holds. A site is inline
-# when its file is in the pull request diff. The kept copy of a group stays silent,
-# its first site, or in only-new mode the first added site when the base lacks the
-# group. A reuse finding is advice on its one local site, which always speaks.
+# must be introduced by this pull request, its file holding more copies of its hash
+# than on the base. A site is inline when its file is in the pull request diff. The
+# kept copy of a group stays silent, its first site, or in only-new mode the first
+# added site when the base lacks the group. A reuse finding is advice on its one local
+# site, which always speaks.
 onlynew_mode=false
 [ "$onlynew" = "1" ] && onlynew_mode=true
 # One command line argument holds at most 128 KiB, a large pull request's
 # file list exceeds it, so jq reads both lists from files.
 changed_file="$RUNNER_TEMP/echoes-changed.json"
-base_file="$RUNNER_TEMP/echoes-base-keys.json"
+base_file="$RUNNER_TEMP/echoes-base-sites.json"
 rows_file="$RUNNER_TEMP/echoes-rows.ndjson"
 printf '%s' "$changed_json" > "$changed_file"
 printf '%s' "$base_json" > "$base_file"
 ejq -c --slurpfile changed "$changed_file" --slurpfile base "$base_file" \
   --argjson onlynew_mode "$onlynew_mode" --arg sha "$head_sha" \
   --arg blob "$GITHUB_SERVER_URL/$repo/blob" 'include "echoes";
-  def site_rows($h; $keys):
-    [ .sites[] | site_key($h) ] as $ks
-    | [ .sites | to_entries[]
-        | (.value | site_key($h)) as $k
-        | { c: (.key + 1), s: .value,
-            isNew: ((([$ks[: .key][] | select(. == $k)] | length) + 1) > ([$keys[] | select(. == $k)] | length)) } ]
+  def site_rows($h; $new):
+    [ .sites | to_entries[]
+      | { c: (.key + 1), s: .value, isNew: (.value | place($h) | tojson | in($new)) } ]
     | (map(select(.isNew)) | length) as $knew
     | map(. + {knew: $knew});
   def group_fields: {n: (.sites | length), first: (.sites[0] | loc), fend: (.sites[0].end // null)};
   $changed[0] as $changed
   | $base[0] as $base
+  | (reduce introduced($base.places)[] as $place ({}; .[$place | tojson] = true)) as $new
   | [ ( range(0; (.groups | length)) as $gi | .groups[$gi]
         | (.kind // "doctest") as $kind
         | ([.sites[].self_type] as $t | ($t[0]) as $f | ($t[1:] | map(. != $f) | any)) as $spans
@@ -245,11 +242,11 @@ ejq -c --slurpfile changed "$changed_file" --slurpfile base "$base_file" \
             selftypes: (reduce (.sites[] | (.self_type // "free function")) as $t ([]; if index($t) == null then . + [$t] else . end) | join(", ")),
             firstitem: .sites[0].item, basekeep: ($base.keep[.hash] // ""), baseitem: ($base.keep_item[.hash] // ""),
             bend: ($base.keep_end[.hash] // null), label: "group \($gi + 1)", issue_sites: ([.sites[] | site_line] | capped) }) as $group
-        | site_rows(.hash; $base.keys)[] | $group + . )
+        | site_rows(.hash; $new)[] | $group + . )
     , ( (.context_groups // [])[] as $gr
         | (($gr | group_fields) + { cls: "context", kind: "context", hash: $gr.hash, basekeep: ($base.keep_ctx[$gr.hash] // ""),
             label: "context group \($gr.hash[:8])", issue_sites: ([$gr.sites[] | site_line] | capped) }) as $group
-        | $gr | site_rows($gr.hash; $base.keys)[]
+        | $gr | site_rows($gr.hash; $new)[]
         | . as $row
         | $group + . + {others: [$gr.sites | to_entries[] | select(.key != $row.c - 1) | .value | site_md($sha; $blob)]} )
     , ( ((.reuse // {}).groups // [])[] as $gr
@@ -257,7 +254,7 @@ ejq -c --slurpfile changed "$changed_file" --slurpfile base "$base_file" \
             label: "reuse group \($gr.hash[:8])",
             issue_sites: ([($gr.local | site_line)] + [$gr.candidates[] | "\(.package) \(.version)  \(.site.item)"] | capped),
             candidates_md: ([$gr.candidates[] | cand_md] | join("\n")) }) as $group
-        | {sites: [$gr.local]} | site_rows($gr.hash; $base.keys)[] | $group + . )
+        | {sites: [$gr.local]} | site_rows($gr.hash; $new)[] | $group + . )
     ]
   | map(. as $r | select(($changed | index($r.s.file)) != null) | select(if $onlynew_mode then .isNew else true end))
   | . as $rows
