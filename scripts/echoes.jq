@@ -14,15 +14,33 @@ def safe_url: if type == "string" and test("^https://[A-Za-z0-9.-]+/[^\\s()<>`\\
 # A site as `path:line`.
 def loc: .file + ":" + (.line | tostring);
 
-# The identity of a site of the group with hash $h, its hash, item and path.
-def site_key($h): [$h, .item, .file] | join("\t");
-
 # Every site of a report with its group hash: doctest and function groups, context
 # groups, and the local site of each reuse group.
 def report_sites:
   (.groups[] | .hash as $h | .sites[] | {h: $h, s: .}),
   ((.context_groups // [])[] | .hash as $h | .sites[] | {h: $h, s: .}),
   (((.reuse // {}).groups // [])[] | {h: .hash, s: .local});
+
+# The place of a site of the group with hash $h.
+def place($h): [$h, .file, .line, .end, .item];
+
+# Every place of a report once, a context and a reuse group may share one.
+def places: [report_sites | .h as $h | .s | place($h)] | unique;
+
+# The places left, in line order, once each of $others covers one with an equal key.
+def uncovered($others; key):
+  [ [($others[] | {k: key}), (sort[] | {k: key, place: .})] | group_by(.k)[]
+    | (map(select(.place == null)) | length) as $covered
+    | map(.place // empty)[$covered:][] ];
+
+# The places of a report beyond the places $old of the base. Each base place covers one
+# head place of its hash, path and item, then one of its hash and path alone, since a
+# renamed item or a changed impl generic does not make the copies inside it new.
+def introduced($old):
+  def same_item: .[:2] + .[4:];
+  places as $new
+  | $new | uncovered($old; same_item)
+  | uncovered($old | uncovered($new; same_item); .[:2]);
 
 # The first site of each of the groups gs, by group hash.
 def first_sites(gs): reduce gs[] as $gr ({}; .[$gr.hash] = $gr.sites[0]);
