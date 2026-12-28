@@ -88,10 +88,8 @@ pub(crate) fn holds(pred: &Meta) -> bool {
     let inner = list.parse_args_with(Punctuated::<Meta, Token![,]>::parse_terminated);
     if list.path.is_ident("all") {
         inner.is_ok_and(|inner| inner.iter().all(holds))
-    } else if list.path.is_ident("any") {
-        inner.is_ok_and(|inner| inner.iter().any(holds))
     } else {
-        false
+        list.path.is_ident("any") && inner.is_ok_and(|inner| inner.iter().any(holds))
     }
 }
 
