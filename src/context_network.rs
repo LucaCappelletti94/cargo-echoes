@@ -497,7 +497,7 @@ pub(crate) mod tests {
             let handle = self.thread.get_mut().ok().and_then(Option::take);
             let started = Instant::now();
             while handle.as_ref().is_some_and(|handle| !handle.is_finished())
-                && started.elapsed() < Duration::from_secs(31)
+                && started.elapsed() < DOWNLOAD_DEADLINE + Duration::from_secs(1)
             {
                 thread::sleep(Duration::from_millis(10));
             }
@@ -506,7 +506,7 @@ pub(crate) mod tests {
     }
 
     fn handle(mut stream: TcpStream, log: &Arc<Mutex<Log>>) -> io::Result<()> {
-        let deadline = Instant::now() + REQUEST_DEADLINE;
+        let deadline = Instant::now() + DOWNLOAD_DEADLINE;
         let mut head = Vec::new();
         let mut byte = [0u8; 1];
         while !head.ends_with(b"\r\n\r\n") {
