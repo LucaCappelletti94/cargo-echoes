@@ -3323,3 +3323,43 @@ fn s76_a_second_reuse_site_in_a_file_counts_as_added() {
         "one base site covers one head site, whichever lists hold it"
     );
 }
+
+/// The arguments of the source install after the download of a listed binary failed.
+fn fallback_install(name: &str, version: &str) -> Vec<String> {
+    let releases = json!([{
+        "tag_name": "v0.12.1",
+        "draft": false,
+        "prerelease": false,
+        "assets": [{"name": "cargo-echoes-x86_64-unknown-linux-gnu.tar.gz"}],
+    }]);
+    let mut world = World::new(name)
+        .inputs(&[("install", "true"), ("version", version)])
+        .env("SCEN_RELEASES", &releases.to_string())
+        .json(report(&[], &[], None, 6, 3));
+    assert_eq!(world.run(), 0, "the run installs from source and scans");
+    world
+        .runner()
+        .cargo_calls()
+        .iter()
+        .find(|call| call["cmd"] == "install")
+        .and_then(|call| call["args"].as_array())
+        .expect("a source install")
+        .iter()
+        .filter_map(Value::as_str)
+        .map(ToString::to_string)
+        .collect()
+}
+
+#[test]
+fn s77_source_install_names_only_a_requested_version() {
+    let latest = fallback_install("s77-latest", "");
+    assert!(
+        !latest.iter().any(|arg| arg == "--version"),
+        "cargo rejects an empty version: {latest:?}"
+    );
+    let pinned = fallback_install("s77-pinned", "0.12.0");
+    assert!(
+        pinned.ends_with(&["--version".to_string(), "0.12.0".to_string()]),
+        "the requested version is installed: {pinned:?}"
+    );
+}

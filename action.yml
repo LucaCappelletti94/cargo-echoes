@@ -207,7 +207,7 @@ runs:
         fi
 
         install=(echoes)
-        [ -n "$tag" ] && install+=(--version "$VERSION")
+        [ -n "$VERSION" ] && install+=(--version "$VERSION")
         cargo install "${install[@]}"
 
     - name: Resolve the dependency index directory
